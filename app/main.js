@@ -300,8 +300,12 @@ function editEvent(id) {
       number('實收金額（元）', 'amount-' + id, payment?.amount ?? 0) +
       select('收款方式', 'method-' + id, { cash: '現金', balance: '扣預繳款' }, payment?.method) + '</div>' : '') + '</div>'
   }).join('')
-  const loads = sorted(data.batches).map(batch => number(esc(batch.name) + '（' + esc(batch.day) + '）',
-    'batch-' + batch.id, used.get(batch.id) ?? 0)).join('')
+  const loads = sorted(data.batches).map(batch => {
+    const previous = used.get(batch.id) ?? 0
+    const remaining = result.inventory.get(batch.id) + (record?.status === 'settled' ? previous : 0)
+    const label = esc(batch.name) + '（' + (batch.opening == null ? esc(batch.day) : '期初庫存') + '）'
+    return number(label + ' ・ 可用 ' + remaining + ' 顆', 'batch-' + batch.id, previous)
+  }).join('')
   editor(record ? '編輯活動' : '新增活動', shortText('活動名稱', 'name', record?.name) +
     '<div class="fields">' + input('活動日期', 'day', record?.day ?? today(), 'date') +
     select('活動狀態', 'status', activityOptions, record?.status ?? 'pending') + '</div>' +

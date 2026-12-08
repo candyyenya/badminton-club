@@ -77,6 +77,7 @@ try {
   const oldBook = structuredClone(sample)
   oldBook.entries = [{ id: 'opening-cash', day: '2026-12-07', type: 'opening', amount: 500, source: 'cash' }]
   oldBook.batches[0].opening = 7
+  oldBook.batches[0].day = '2026-12-08'
   oldBook.events[0] = {
     ...oldBook.events[0], name: '示範舊活動', status: 'legacy', originalShare: 240,
     extraGuests: 2, payments: [{ person: 'person-1', visits: 2 }]
@@ -100,6 +101,17 @@ try {
   await page.getByRole('dialog').getByText(/未記名臨打 2 人次/).waitFor()
   await page.getByRole('dialog').getByText('原表每人分攤 NT$ 240').waitFor()
   await page.getByRole('button', { name: '關閉', exact: true }).click()
+  await page.getByRole('button', { name: '新增活動' }).click()
+  await page.getByLabel('活動名稱').fill('補登測試球局')
+  await page.getByLabel('活動日期').fill('2026-12-06')
+  await page.locator('dialog [name=status]').selectOption('settled')
+  await page.getByLabel('林小羽').check()
+  await page.getByLabel('練習用羽球（期初庫存） ・ 可用 7 顆').fill('2')
+  await page.getByText('1 人出席 ・ 耗球 NT$ 160 ・ 每人 NT$ 160').waitFor()
+  await page.getByRole('button', { name: '儲存活動' }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '庫存', exact: true }).click()
+  await page.getByText('剩 5 顆').waitFor()
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
   await page.reload()
   await page.waitForFunction(() => !!navigator.serviceWorker.controller)

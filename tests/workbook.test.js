@@ -48,7 +48,7 @@ test('舊帳期初數與歷史人次可備份還原，舊版範本仍可匯入',
   assert.equal(totals.monthly.get('2026-12').legacy, 1)
 
   Object.assign(restored.events[1], {
-    status: 'settled', venue: 0, payments: [{ person: 'person-1' }],
+    day: '2026-12-06', status: 'settled', venue: 0, payments: [{ person: 'person-1' }],
     usage: [{ batch: 'batch-1', quantity: 2 }]
   })
   const current = calculate(restored)
@@ -56,6 +56,8 @@ test('舊帳期初數與歷史人次可備份還原，舊版範本仍可匯入',
   assert.equal(current.balances.get('acct-1'), -190)
   assert.equal(current.settlements.get('event-2').share, 160)
   assert.equal(current.monthly.get('2026-12').settled, 1)
+  restored.events[1].usage[0].quantity = 4
+  assert.throws(() => calculate(restored), /羽球庫存不足.*可用 3 顆/)
 
   const book = new ExcelJS.Workbook()
   await book.xlsx.load(await exportWorkbook(sample))
