@@ -29,7 +29,11 @@ export async function exportWorkbook(data) {
 export async function importWorkbook(buffer) {
   if (buffer.byteLength > 5_000_000) throw new Error('Excel 檔案須小於 5 MB')
   const book = new ExcelJS.Workbook()
-  await book.xlsx.load(buffer)
+  try {
+    await book.xlsx.load(buffer)
+  } catch {
+    throw new Error('無法讀取這份 Excel。請選擇 App 匯出的 .xlsx，或改用 .json 備份匯入。')
+  }
   const data = empty()
   for (const [key, [title, required]] of Object.entries(sheets)) {
     const sheet = book.getWorksheet(title)

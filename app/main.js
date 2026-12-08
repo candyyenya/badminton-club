@@ -2,6 +2,7 @@ import './style.css'
 import { calculate, empty, sourceNames, stateNames, today } from './ledger.js'
 import { client, demo, load, save } from './store.js'
 import { icon } from './icons.js'
+import { exportBackup, importBackup, maxBackupBytes } from './backup.js'
 
 const root = document.querySelector('#app')
 const dialog = document.querySelector('#editor')
@@ -125,9 +126,9 @@ function reports() {
     }).join('') + '</div></section>' +
     '<section>' + heading('個人出席') + '<div class="card">' + (roster.map(p => row(esc(p.name), kinds[p.kind],
       (stats?.byPerson.get(p.id) ?? 0) + ' 次')).join('') || blank('尚未建立出席名單。')) + '</div></section>' +
-    '<section>' + heading('Excel .xlsx') + '<div class="card backup"><p>使用範本整理資料。匯入前會檢查欄位、帳務與庫存，確認後才會取代現有資料。</p><div class="quick">' +
-    action('匯出完整備份', 'export') + action('下載空白範本', 'template') +
-    '<label class="secondary file-button">選擇匯入檔<input type="file" id="workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label></div></div></section>'
+    '<section>' + heading('匯入與備份') + '<div class="card backup"><p>支援 Excel 範本及 JSON 備份。匯入前會顯示筆數供你核對，確認後才會取代現有資料。</p><div class="quick">' +
+    action('匯出完整備份', 'export') + action('匯出 JSON 備份', 'exportJson') + action('下載空白範本', 'template') +
+    '<label class="secondary file-button">選擇匯入檔<input type="file" id="workbook" accept=".xlsx,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json"></label></div></div></section>'
 }
 const screens = { home: dashboard, calendar: activities, people, box: stock, chart: reports, funds }
 function render() {
@@ -358,13 +359,14 @@ function editEvent(id) {
   }
 }
 
-async function download(template) {
-  const { exportWorkbook } = await import('./workbook.js')
-  const buffer = await exportWorkbook(template ? empty() : snapshot.document)
-  const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+async function download(template, json = false) {
+  const documentData = template ? empty() : snapshot.document
+  const buffer = json ? exportBackup(documentData) : await (await import('./workbook.js')).exportWorkbook(documentData)
+  const type = json ? 'application/json' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  const url = URL.createObjectURL(new Blob([buffer], { type }))
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = template ? '羽球團匯入範本.xlsx' : '羽球團備份-' + today() + '.xlsx'
+  anchor.download = template ? '羽球團匯入範本.xlsx' : '羽球團備份-' + today() + (json ? '.json' : '.xlsx')
   anchor.click()
   setTimeout(() => URL.revokeObjectURL(url), 3000)
 }
@@ -379,7 +381,7 @@ function clearSession() {
 const handlers = {
   navigate: name => { page = name; render(); window.scrollTo(0, 0) },
   account: editAccount, person: editPerson, batch: editBatch, entry: editEntry, event: editEvent,
-  export: () => download(false), template: () => download(true),
+  export: () => download(false), exportJson: () => download(false, true), template: () => download(true),
   logout: async () => {
     clearSession()
     const { error } = await client.auth.signOut({ scope: 'local' })
@@ -406,10 +408,13 @@ root.addEventListener('change', async event => {
   const original = snapshot
   input.disabled = true
   try {
-    const { importWorkbook } = await import('./workbook.js')
-    const data = await importWorkbook(await file.arrayBuffer())
+    if (file.size > maxBackupBytes) throw new Error('匯入檔案須小於 5 MB')
+    const json = /\.json$/i.test(file.name) || file.type === 'application/json'
+    const data = json
+      ? importBackup(await file.text())
+      : await (await import('./workbook.js')).importWorkbook(await file.arrayBuffer())
     if (snapshot !== original) throw new Error('帳務已更新，請重新選擇檔案。')
-    editor('確認匯入 Excel', '<p>已驗證 ' + data.accounts.length + ' 個帳戶、' + data.people.length + ' 位出席名單、' +
+    editor(json ? '確認匯入 JSON' : '確認匯入 Excel', '<p>已驗證 ' + data.accounts.length + ' 個帳戶、' + data.people.length + ' 位出席名單、' +
       data.entries.length + ' 筆金流、' + data.batches.length + ' 個購入批次、' + data.events.length +
       ' 場活動。</p><p>匯入將取代目前所有帳務，請先保留備份。</p>', async () => {
       if (snapshot !== original) throw new Error('帳務已更新，請重新選擇檔案。')
