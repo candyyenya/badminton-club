@@ -164,7 +164,9 @@ export function calculate(data) {
     const allocations = index(usage.map(row => ({ ...row, id: row.batch })), '耗球批次')
     for (const row of allocations.values()) {
       const batch = batches.get(row.batch)
-      requireThat(batch && (legacy || batch.day <= day) && integer(row.quantity, 1) && row.quantity <= batch.quantity, '耗球批次、日期或用量無效')
+      requireThat(batch, '找不到耗球批次')
+      requireThat(legacy || batch.opening != null || batch.day <= day, '活動日期早於購入日：' + batch.name)
+      requireThat(integer(row.quantity, 1) && row.quantity <= batch.quantity, '耗球顆數無效：' + batch.name)
     }
     if (status !== 'settled') continue
     requireThat(roster.size > 0, '結算至少需要一位出席者')
@@ -175,7 +177,7 @@ export function calculate(data) {
     for (const { batch: id, quantity } of allocations.values()) {
       const batch = batches.get(id)
       const remaining = inventory.get(id)
-      requireThat(remaining >= quantity, '羽球庫存不足：' + batch.name)
+      requireThat(remaining >= quantity, '羽球庫存不足：' + batch.name + '（可用 ' + remaining + ' 顆）')
       const size = BigInt(batch.quantity)
       numerator = numerator * size + denominator * BigInt(batch.paid) * BigInt(quantity)
       denominator *= size

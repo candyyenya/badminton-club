@@ -89,7 +89,7 @@ test('拒絕重複出席、重複批次、超賣、早於購入日期、無人�
     [d => d.events[0].payments.push({ person: 'person-1' }), /出席識別碼/],
     [d => d.events[0].usage.push({ batch: 'batch-1', quantity: 1 }), /批次識別碼/],
     [d => d.events.push({ ...d.events[0], id: 'third', usage: [{ batch: 'batch-1', quantity: 11 }] }), /庫存不足/],
-    [d => { d.batches[0].day = '2026-12-04' }, /耗球批次、日期/],
+    [d => { d.batches[0].day = '2026-12-04' }, /活動日期早於購入日/],
     [d => { d.events[0].payments = [] }, /至少需要/],
     [d => { d.events[0].day = '2026-02-30' }, /活動資料/],
     [d => { d.entries[0].amount = -1 }, /金流日期或金額/]
