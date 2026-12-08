@@ -50,6 +50,12 @@ try {
   await page.goto(base + '/demo/')
   await page.getByRole('heading', { name: '財務總覽' }).waitFor()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+  await page.locator('.metric').filter({ hasText: '球場可用額度' }).getByText('NT$ 1,500').waitFor()
+  await page.getByRole('button', { name: '球場與現金' }).click()
+  await page.getByRole('button', { name: '新增金流' }).click()
+  assert.equal(await page.locator('[name=type] option[value=venueTopup]').textContent(), '球場儲值')
+  assert.equal(await page.locator('[name=type] option[value=venueBonus]').textContent(), '球場贈送')
+  await page.getByRole('button', { name: '取消', exact: true }).click()
   await page.getByRole('button', { name: '庫存', exact: true }).click()
   await page.getByText('剩 10 顆').waitFor()
   await page.getByRole('button', { name: '活動', exact: true }).click()
@@ -75,7 +81,11 @@ try {
   await page.getByRole('button', { name: '確認取代' }).click()
   await page.getByText('已儲存', { exact: true }).waitFor()
   const oldBook = structuredClone(sample)
-  oldBook.entries = [{ id: 'opening-cash', day: '2026-12-07', type: 'opening', amount: 500, source: 'cash' }]
+  oldBook.entries = [
+    { id: 'opening-cash', day: '2026-12-07', type: 'opening', amount: 500, source: 'cash' },
+    { id: 'opening-venue', day: '2026-12-07', type: 'opening', amount: 3000, source: 'venue' },
+    { id: 'opening-bonus', day: '2026-12-07', type: 'opening', amount: 100, source: 'bonus' }
+  ]
   oldBook.batches[0].opening = 7
   oldBook.batches[0].day = '2026-12-08'
   oldBook.events[0] = {
@@ -106,12 +116,17 @@ try {
   await page.getByLabel('活動日期').fill('2026-12-06')
   await page.locator('dialog [name=status]').selectOption('settled')
   await page.getByLabel('林小羽').check()
+  await page.getByLabel('場地費（元）').fill('120')
+  await page.locator('dialog [name=source]').selectOption('venueCombined')
   await page.getByLabel('練習用羽球（期初庫存） ・ 可用 7 顆').fill('2')
-  await page.getByText('1 人出席 ・ 耗球 NT$ 160 ・ 每人 NT$ 160').waitFor()
+  await page.getByText('1 人出席 ・ 耗球 NT$ 160 ・ 每人 NT$ 280').waitFor()
   await page.getByRole('button', { name: '儲存活動' }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '庫存', exact: true }).click()
   await page.getByText('剩 5 顆').waitFor()
+  await page.getByRole('button', { name: '首頁', exact: true }).click()
+  await page.locator('.metric').filter({ hasText: '球場可用額度' }).getByText('NT$ 2,980').waitFor()
+  await page.getByRole('button', { name: '庫存', exact: true }).click()
   assert.equal(await page.getByRole('button', { name: '刪除', exact: true }).count(), 0)
   await page.getByRole('button', { name: '團員', exact: true }).click()
   await page.locator('.list-row').filter({ hasText: '林小羽' }).getByRole('button', { name: '隱藏', exact: true }).click()

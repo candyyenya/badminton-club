@@ -101,3 +101,29 @@ test('拒絕重複出席、重複批次、超賣、早於購入日期、無人�
   }
   assert.deepEqual(calculate(empty()).funds, { cash: 0, venue: 0, bonus: 0 })
 })
+
+
+test('合併球場扣款先用當天贈送額度，再扣本金，未來的贈送額度保留', () => {
+  const data = scenario()
+  data.events[0].source = 'venueCombined'
+  data.entries.push({ id: 'future-bonus', day: '2026-12-12', type: 'venueBonus', amount: 90 })
+  const result = calculate(data)
+  assert.deepEqual(result.funds, { cash: 1100, venue: 1500, bonus: 90 })
+  assert.deepEqual(result.monthly.get('2026-12').venueFlow, {
+    venue: { income: 2000, expense: 500 },
+    bonus: { income: 390, expense: 300 }
+  })
+  assert.equal(result.settlements.get('event-1').share, 240)
+})
+
+test('球場合併預扣只在付款日扣款，連結活動後不重複扣除', () => {
+  const data = scenario()
+  data.entries.push({ id: 'combined', day: '2026-12-02', type: 'venuePrepaid', source: 'venueCombined', amount: 800 })
+  Object.assign(data.events[0], { source: 'venueCombined', prepaid: 'combined' })
+  const result = calculate(data)
+  assert.equal(result.funds.venue, 1500)
+  assert.equal(result.funds.bonus, 0)
+  assert.equal(result.settlements.get('event-1').share, 240)
+  data.events[0].status = 'pending'
+  assert.deepEqual(calculate(data).funds, { cash: 840, venue: 1500, bonus: 0 })
+})
