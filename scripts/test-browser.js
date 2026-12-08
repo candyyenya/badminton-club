@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readFile, mkdtemp, rm } from 'node:fs/promises'
+import { join, resolve, extname, sep } from 'node:path'
+import { tmpdir } from 'node:os'
+import { once } from 'node:events'
+import { chromium, devices } from 'playwright-core'
+import { build } from 'vite'
+import { sample } from '../app/demo.js'
+
+const directory = await mkdtemp(join(tmpdir(), 'badminton-browser-'))
+const demoDir = join(directory, 'demo')
+const appDir = join(directory, 'app')
+let browser
+let server
+try {
+  process.env.VITE_DEMO = 'true'
+  await build({ build: { outDir: demoDir } })
+  process.env.VITE_DEMO = 'false'
+  process.env.VITE_SUPABASE_URL = 'https://test-project.supabase.co'
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_browser_test'
+  await build({ build: { outDir: appDir } })
+  const types = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml',
+    '.webmanifest': 'application/manifest+json', '.png': 'image/png' }
+  server = createServer(async (request, response) => {
+    const { pathname } = new URL(request.url, 'http://localhost')
+    const folder = pathname.startsWith('/demo/') ? demoDir : appDir
+    const file = resolve(folder, pathname.split('/').slice(2).join('/') || 'index.html')
+    try {
+      if (!file.startsWith(folder + sep)) throw new Error('path')
+      response.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream')
+      response.end(await readFile(file))
+    } catch {
+      response.writeHead(404).end()
+    }
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port
+  const browserOptions = {
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+    args: process.env.CHROMIUM_SINGLE_PROCESS === 'true' ? ['--single-process', '--disable-crashpad-for-testing'] : []
+  }
+  browser = await chromium.launch(browserOptions)
+  const context = await browser.newContext(devices['iPhone 13'])
+  const page = await context.newPage()
+  page.setDefaultTimeout(12000)
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto(base + '/demo/')
+  await page.getByRole('heading', { name: '財務總覽' }).waitFor()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+  await page.getByRole('button', { name: '庫存', exact: true }).click()
+  await page.getByText('剩 10 顆').waitFor()
+  await page.getByRole('button', { name: '活動', exact: true }).click()
+  await page.locator('[name=activityStatus]').selectOption('settled')
+  await page.getByRole('button', { name: '編輯', exact: true }).click()
+  await page.getByLabel('陳小風', { exact: false }).uncheck()
+  await page.getByLabel('練習用羽球（2026-12-02）').fill('1')
+  await page.getByText('3 人出席 ・ 耗球 NT$ 80 ・ 每人 NT$ 293').waitFor()
+  await page.getByRole('button', { name: '儲存活動' }).click()
+  await page.getByText('3 人出席 ・ 每人 NT$ 293').waitFor()
+  await page.getByRole('button', { name: '庫存', exact: true }).click()
+  await page.getByText('剩 11 顆').waitFor()
+  await page.getByRole('button', { name: '團員', exact: true }).click()
+  await page.getByText('NT$ 2,414').waitFor()
+  await page.getByRole('button', { name: '報表', exact: true }).click()
+  const backup = page.waitForEvent('download')
+  await page.getByRole('button', { name: '匯出完整備份' }).click()
+  const file = await backup
+  const backupPath = join(directory, 'backup.xlsx')
+  await file.saveAs(backupPath)
+  await page.locator('#workbook').setInputFiles(backupPath)
+  await page.getByRole('heading', { name: '確認匯入 Excel' }).waitFor()
+  await page.getByRole('button', { name: '確認取代' }).click()
+  await page.getByText('已儲存', { exact: true }).waitFor()
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
+  await page.reload()
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller)
+  await context.setOffline(true)
+  await page.reload()
+  await page.getByRole('heading', { name: '財務總覽' }).waitFor()
+  assert.deepEqual(errors, [])
+  await browser.close()
+  console.log('通過：手機結算、庫存、共享帳戶、Excel 往返及離線 App 外殼')
+
+  browser = await chromium.launch(browserOptions)
+  const live = await browser.newContext(devices['iPhone 13'])
+  const adminPage = await live.newPage()
+  adminPage.setDefaultTimeout(12000)
+  let admin = false
+  let writes = 0
+  let storedDocument = sample
+  let storedRevision = 0
+  const user = { id: '11111111-1111-1111-1111-111111111111', email: 'admin@example.test', aud: 'authenticated' }
+  const token = [Buffer.from('{"alg":"HS256"}').toString('base64url'),
+    Buffer.from(JSON.stringify({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url'), 'test'].join('.')
+  await live.route('https://test-project.supabase.co/**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const headers = {
+      'access-control-allow-origin': base,
+      'access-control-allow-headers': request.headers()['access-control-request-headers'] || '*',
+      'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS'
+    }
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers })
+    } else if (url.pathname === '/auth/v1/token') {
+      await route.fulfill({ headers, json: { access_token: token, refresh_token: 'test', token_type: 'bearer', expires_in: 3600, user } })
+    } else if (url.pathname === '/auth/v1/logout') {
+      await route.fulfill({ status: 204, headers })
+    } else if (url.pathname === '/rest/v1/club_ledger') {
+      assert.equal(route.request().headers().authorization, 'Bearer ' + token)
+      if (route.request().method() === 'PATCH') {
+        writes++
+        assert.equal(url.searchParams.get('revision'), 'eq.0')
+        const next = route.request().postDataJSON()
+        assert.equal(next.revision, 1)
+        assert.equal(next.document.accounts.at(-1).name, '測試新帳戶')
+        if (writes === 1) {
+          // Simulate a competing update. The app must keep the dialog and draft open.
+          await route.fulfill({ headers, json: [] })
+        } else {
+          storedDocument = next.document
+          storedRevision = next.revision
+          await route.fulfill({ headers, json: [{ document: storedDocument, revision: storedRevision }] })
+        }
+      } else {
+        await route.fulfill({ headers, json: admin ? [{ document: storedDocument, revision: storedRevision }] : [] })
+      }
+    } else {
+      await route.abort()
+    }
+  })
+  await adminPage.goto(base + '/app/')
+  const signIn = async () => {
+    await adminPage.getByLabel('電子郵件').fill(user.email)
+    await adminPage.getByLabel('密碼').fill('example-password')
+    await adminPage.getByRole('button', { name: '登入', exact: true }).click()
+  }
+  await signIn()
+  await adminPage.getByText('此帳號未取得管理員權限。').waitFor()
+  assert.equal(await adminPage.getByRole('heading', { name: '財務總覽' }).count(), 0)
+  admin = true
+  await signIn()
+  await adminPage.getByRole('heading', { name: '財務總覽' }).waitFor()
+  await adminPage.getByRole('button', { name: '團員', exact: true }).click()
+  await adminPage.getByRole('button', { name: '新增帳戶' }).click()
+  await adminPage.getByLabel('帳戶名稱').fill('測試新帳戶')
+  await adminPage.getByRole('button', { name: '儲存', exact: true }).click()
+  await adminPage.getByText(/帳務已更新或權限已變更/).waitFor()
+  assert.equal(await adminPage.getByLabel('帳戶名稱').inputValue(), '測試新帳戶')
+  assert.equal(writes, 1)
+  await adminPage.getByRole('button', { name: '儲存', exact: true }).click()
+  await adminPage.getByText('測試新帳戶', { exact: true }).waitFor()
+  assert.equal(writes, 2)
+  assert.equal(storedRevision, 1)
+  await adminPage.getByRole('button', { name: '登出' }).click()
+  await adminPage.getByRole('heading', { name: '管理員登入' }).waitFor()
+  assert.deepEqual(await adminPage.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0])
+  console.log('通過：Auth 介面、管理員讀寫、修改衝突與登出')
+} finally {
+  await browser?.close()
+  server?.close()
+  await rm(directory, { recursive: true, force: true })
+}

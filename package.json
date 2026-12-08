@@ -1,0 +1,23 @@
+{
+  "name": "badminton-club",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node --test --test-isolation=none tests/*.test.js",
+    "test:browser": "node scripts/test-browser.js"
+  },
+  "type": "module",
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "exceljs": "4.4.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.2",
+    "playwright-core": "1.65.2",
+    "vite": "8.4.1"
+  },
+  "private": true
+}
