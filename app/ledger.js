@@ -1,7 +1,8 @@
 export const empty = () => ({ people: [], accounts: [], entries: [], batches: [], events: [] })
 export const collections = Object.keys(empty())
-export const sources = ['cash', 'venue', 'bonus']
-export const sourceNames = { cash: '現金', venue: '球場儲值', bonus: '贈送額度' }
+const fundSources = ['cash', 'venue', 'bonus']
+const paymentSources = [...fundSources, 'venueCombined']
+export const sourceNames = { cash: '現金', venue: '球場儲值', bonus: '贈送額度', venueCombined: '球場可用額度' }
 export const stateNames = { pending: '未結算', settled: '已結算', rest: '休息', legacy: '舊表紀錄' }
 export function today() {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(new Date())
@@ -46,6 +47,7 @@ export function calculate(data) {
   const monthly = new Map()
   const funds = { cash: 0, venue: 0, bonus: 0 }
   const prepaid = new Set()
+  const venueMovements = []
 
   function month(day) {
     const key = day.slice(0, 7)
@@ -56,13 +58,18 @@ export function calculate(data) {
     return monthly.get(key)
   }
   function post(day, source, amount) {
+    if (source !== 'cash') {
+      venueMovements.push({ day, source, amount })
+      return
+    }
+    funds.cash += amount
+    month(day)[amount >= 0 ? 'income' : 'expense'] += Math.abs(amount)
+  }
+  function postVenue(day, source, amount) {
     funds[source] += amount
     const summary = month(day)
-    if (source === 'cash') summary[amount >= 0 ? 'income' : 'expense'] += Math.abs(amount)
-    else {
-      summary[source] += amount
-      summary.venueFlow[source][amount >= 0 ? 'income' : 'expense'] += Math.abs(amount)
-    }
+    summary[source] += amount
+    summary.venueFlow[source][amount >= 0 ? 'income' : 'expense'] += Math.abs(amount)
   }
   function credit(id, amount) {
     balances.set(id, balances.get(id) + amount)
@@ -73,6 +80,7 @@ export function calculate(data) {
   }
   for (const person of people.values()) {
     requireThat(named(person.name) && accounts.get(person.account)?.kind === person.kind, '名單與公積金帳戶類型不符')
+    requireThat(person.hidden == null || typeof person.hidden === 'boolean', '名單隱藏值無效')
     attendance.set(person.id, 0)
   }
 
@@ -82,7 +90,7 @@ export function calculate(data) {
     requireThat(entry.note == null || (typeof entry.note === 'string' && entry.note.length <= 100), '金流備註格式無效')
     switch (type) {
       case 'opening':
-        requireThat(account ? accounts.has(account) && !source : sources.includes(source), '期初餘額須對應單一帳戶或資金來源')
+        requireThat(account ? accounts.has(account) && !source : fundSources.includes(source), '期初餘額須對應單一帳戶或資金來源')
         if (account) credit(account, amount)
         else funds[source] += amount
         break
@@ -99,7 +107,7 @@ export function calculate(data) {
         post(day, 'bonus', amount)
         break
       case 'venuePrepaid':
-        requireThat(sources.includes(source), '預扣付款來源無效')
+        requireThat(paymentSources.includes(source), '預扣付款來源無效')
         post(day, source, -amount)
         break
       case 'cashIn':
@@ -113,6 +121,7 @@ export function calculate(data) {
 
   for (const batch of batches.values()) {
     requireThat(date(batch.day) && named(batch.name) && integer(batch.quantity, 1) && integer(batch.paid), '羽球批次資料無效')
+    requireThat(batch.hidden == null || typeof batch.hidden === 'boolean', '批次隱藏值無效')
     if (batch.opening == null) {
       inventory.set(batch.id, batch.quantity)
       post(batch.day, 'cash', -batch.paid)
@@ -126,7 +135,7 @@ export function calculate(data) {
   for (const event of events) {
     const { day, status, venue, source, payments, usage } = event
     requireThat(date(day) && named(event.name) && Object.hasOwn(stateNames, status) && integer(venue)
-      && sources.includes(source) && Array.isArray(payments) && Array.isArray(usage), '活動資料無效')
+      && paymentSources.includes(source) && Array.isArray(payments) && Array.isArray(usage), '活動資料無效')
     if (status === 'rest') {
       requireThat(!payments.length && !usage.length && !venue && !event.prepaid, '休息活動不可登記出席、耗球或場地費')
       continue
@@ -199,6 +208,15 @@ export function calculate(data) {
     if (!event.prepaid) post(day, source, -venue)
     month(day).settled++
     settlements.set(event.id, { share, shuttleCents, collected, headcount: roster.size })
+  }
+  // Combined payments use the bonus available on their payment date, after earlier
+  // movements. Same-day deposits and prepayments precede activity settlement.
+  for (const { day, source, amount } of venueMovements.sort((a, b) => a.day.localeCompare(b.day))) {
+    if (source === 'venueCombined') {
+      const bonusUsed = Math.min(Math.max(funds.bonus, 0), -amount)
+      if (bonusUsed > 0) postVenue(day, 'bonus', -bonusUsed)
+      if (amount + bonusUsed !== 0) postVenue(day, 'venue', amount + bonusUsed)
+    } else postVenue(day, source, amount)
   }
   return { balances, inventory, attendance, settlements, monthly, funds }
 }

@@ -61,7 +61,32 @@ test('舊帳期初數與歷史人次可備份還原，舊版範本仍可匯入',
 
   const book = new ExcelJS.Workbook()
   await book.xlsx.load(await exportWorkbook(sample))
-  book.getWorksheet('羽球').spliceColumns(6, 1)
+  book.getWorksheet('羽球').spliceColumns(6, 2)
   book.getWorksheet('活動').spliceColumns(10, 3)
   assert.deepEqual(await importWorkbook(await book.xlsx.writeBuffer()), sample)
+})
+
+
+test('隱藏名單及零庫存批次可備份還原，仍計入歷史帳務', async () => {
+  const document = structuredClone(sample)
+  document.people[0].hidden = true
+  document.people[1].hidden = false
+  document.batches[0].opening = 2
+  const totals = calculate(document)
+  document.batches[0].hidden = true
+
+  const restored = await importWorkbook(await exportWorkbook(document))
+  assert.deepEqual(restored, document)
+  assert.deepEqual(calculate(restored), totals)
+  assert.equal(totals.inventory.get('batch-1'), 0)
+  assert.equal(totals.attendance.get('person-1'), 1)
+
+  const previous = new ExcelJS.Workbook()
+  await previous.xlsx.load(await exportWorkbook(document))
+  previous.getWorksheet('名單').spliceColumns(5, 1)
+  previous.getWorksheet('羽球').spliceColumns(7, 1)
+  const legacy = await importWorkbook(await previous.xlsx.writeBuffer())
+  assert.equal(legacy.batches[0].opening, 2)
+  assert.equal(legacy.batches[0].hidden, undefined)
+  assert.equal(legacy.people[0].hidden, undefined)
 })

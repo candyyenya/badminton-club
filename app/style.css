@@ -33,6 +33,9 @@ main.shell { padding-top: 29px }
 .secondary { background: var(--cream); border: 1px solid #dce3d6 }
 .quiet { background: transparent; padding-inline: 7px }
 .quiet svg { width: 15px }
+.quiet.danger { color: #8a271c }
+.hidden-roster { margin-top: 20px }
+.hidden-roster summary { padding: 12px 0; cursor: pointer; font-weight: 600; color: var(--forest) }
 .primary:hover { background: #215a45 }
 .secondary:hover, .quiet:hover { background: #e1eadc }
 .hero { color: white; padding: 25px; border-radius: 20px; background: linear-gradient(117deg, #12382d, #235342); display: grid; grid-template-columns: 1.2fr 1fr; gap: 23px; overflow: hidden }
@@ -44,6 +47,7 @@ main.shell { padding-top: 29px }
 .hero-side > div { display: grid; gap: 6px; background: #ffffff13; padding: 13px; border-radius: 12px; min-width: 0; overflow-wrap: anywhere }
 .hero-side span { color: #e1eadb; font-size: .8rem }
 .metrics { margin-top: 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px }
+.metrics.two { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .metric, .card { border: 1px solid var(--line); background: var(--paper); border-radius: 16px }
 .metric { padding: 13px; display: grid; align-content: start; gap: 7px; overflow-wrap: anywhere }
 .metric-label { font-size: .86rem; font-weight: 700; display: flex; gap: 7px; align-items: center }

@@ -7,6 +7,10 @@ import { exportBackup, importBackup, maxBackupBytes } from './backup.js'
 const root = document.querySelector('#app')
 const dialog = document.querySelector('#editor')
 const notice = document.querySelector('#notice')
+const paymentOptions = current => ({
+  cash: sourceNames.cash, venueCombined: sourceNames.venueCombined,
+  ...(['venue', 'bonus'].includes(current) ? { [current]: sourceNames[current] } : {})
+})
 const money = value => 'NT$ ' + new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 }).format(value)
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 const uid = () => crypto.randomUUID()
@@ -50,11 +54,18 @@ function activityRows(events) {
   }).join('') || blank('沒有符合條件的活動。')
 }
 
+function isRemovedBatch(batch) {
+  return batch.hidden && result.inventory.get(batch.id) === 0
+}
+
 function lowAccounts() {
   return snapshot.document.accounts.filter(a => a.kind === 'member' && result.balances.get(a.id) < 200)
 }
 const tile = (name, value, detail, glyph) => '<div class="metric"><div class="metric-label">' +
   '<span class="row-icon">' + icon(glyph) + '</span>' + name + '</div><strong>' + value + '</strong><small>' + detail + '</small></div>'
+function venueBalanceTile() {
+  return tile(sourceNames.venueCombined, money(result.funds.venue + result.funds.bonus), '含儲值與贈送額度', 'wallet')
+}
 function dashboard() {
   const data = snapshot.document
   const current = result.monthly.get(today().slice(0, 7))
@@ -65,9 +76,8 @@ function dashboard() {
     money(result.funds.cash) + '</strong><span class="hero-month">' + today().slice(0, 7).replace('-', ' 年 ') + ' 月</span></div>' +
     '<div class="hero-side"><div><span>本月收入</span><strong>' + money(current?.income ?? 0) + '</strong></div>' +
     '<div><span>本月支出</span><strong>' + money(current?.expense ?? 0) + '</strong></div></div></section>' +
-    '<div class="metrics">' + tile('球場儲值', money(result.funds.venue), '可用儲值額度', 'wallet') +
-    tile('球場贈送', money(result.funds.bonus), '可用贈送額度', 'box') +
-    tile('羽球庫存', units + ' <em>顆</em>', data.batches.length + ' 個購入批次', 'box') + '</div>' +
+    '<div class="metrics two">' + venueBalanceTile() +
+    tile('羽球庫存', units + ' <em>顆</em>', data.batches.filter(batch => !isRemovedBatch(batch)).length + ' 個購入批次', 'box') + '</div>' +
     (low.length ? '<div class="low">' + icon('alert') + '<div><strong>' + low.length + ' 個公積金帳戶低於 NT$ 200</strong><small>' +
     low.slice(0, 3).map(a => esc(a.name)).join('、') + '</small></div>' + nav('查看帳戶', 'people', 'quiet') + '</div>' : '') +
     '<section>' + heading('近期活動', nav('所有活動 ' + icon('arrow'), 'calendar', 'quiet')) +
@@ -83,8 +93,12 @@ function activities() {
 }
 function people() {
   const { people, accounts } = snapshot.document
-  const roster = kind => people.filter(p => p.kind === kind).map(p => row(esc(p.name),
-    esc(accounts.find(a => a.id === p.account).name) + ' ・ ' + result.attendance.get(p.id) + ' 次出席', action('編輯', 'person', p.id, 'quiet'), icon('people'))).join('')
+  const personRow = p => row(esc(p.name),
+    esc(accounts.find(a => a.id === p.account).name) + ' ・ ' + result.attendance.get(p.id) + ' 次出席',
+    p.hidden ? action('恢復', 'togglePerson', p.id, 'quiet')
+      : action('編輯', 'person', p.id, 'quiet') + action('隱藏', 'togglePerson', p.id, 'quiet'), icon('people'))
+  const roster = kind => people.filter(p => p.kind === kind && !p.hidden).map(personRow).join('')
+  const hidden = people.filter(p => p.hidden)
   return title('團員與臨打', '管理出席名單、共用公積金與臨打預繳。', action(icon('plus') + '新增名單', 'person', '', 'primary')) +
     '<section>' + heading('帳戶', '<div class="quick">' + action('新增帳戶', 'account') + action('儲值', 'entry', 'deposit') + '</div>') +
     '<div class="card">' + (accounts.map(a => {
@@ -94,19 +108,26 @@ function people() {
         '<strong>' + money(balance) + '</strong>' + action('編輯', 'account', a.id, 'quiet'), icon('wallet'), low ? 'warning' : '')
     }).join('') || blank('新增帳戶後，即可建立團員或臨打名單。')) + '</div></section>' +
     '<section>' + heading('團員名單') + '<div class="card">' + (roster('member') || blank('尚未新增團員。')) + '</div></section>' +
-    '<section>' + heading('臨打朋友') + '<div class="card">' + (roster('guest') || blank('尚未新增臨打朋友。')) + '</div></section>'
+    '<section>' + heading('臨打朋友') + '<div class="card">' + (roster('guest') || blank('尚未新增臨打朋友。')) + '</div></section>' +
+    (hidden.length ? '<details class="hidden-roster"><summary>已隱藏名單（' + hidden.length + '）</summary>' +
+      '<div class="card">' + hidden.map(personRow).join('') + '</div></details>' : '')
 }
 function stock() {
-  const batches = sorted(snapshot.document.batches)
+  const batches = sorted(snapshot.document.batches.filter(batch => !isRemovedBatch(batch)))
   return title('羽球庫存', '依購入批次管理數量與每顆成本。', action(icon('plus') + '登記購球', 'batch', '', 'primary')) +
-    '<div class="card">' + (batches.map(b => row(esc(b.name), esc(b.day) + ' ・ 每顆約 ' + money(b.paid / b.quantity) +
-      (b.opening == null ? ' ・ 購入 ' + b.quantity + ' 顆' : ' ・ 期初 ' + b.opening + ' 顆'),
-      '<strong>剩 ' + result.inventory.get(b.id) + ' 顆</strong>' + (b.opening == null ? action('編輯', 'batch', b.id, 'quiet') : ''), icon('box'))).join('') || blank('尚未記錄羽球購入。')) + '</div>'
+    '<div class="card">' + (batches.map(b => {
+      const remaining = result.inventory.get(b.id)
+      const edit = b.opening == null ? action('編輯', 'batch', b.id, 'quiet') : ''
+      const remove = remaining === 0 ? action('刪除', 'removeBatch', b.id, 'quiet danger') : ''
+      return row(esc(b.name), esc(b.day) + ' ・ 每顆約 ' + money(b.paid / b.quantity) +
+        (b.opening == null ? ' ・ 購入 ' + b.quantity + ' 顆' : ' ・ 期初 ' + b.opening + ' 顆'),
+        '<strong>剩 ' + remaining + ' 顆</strong>' + edit + remove, icon('box'))
+    }).join('') || blank('目前沒有顯示中的羽球批次。')) + '</div>'
 }
 function funds() {
   const { entries, accounts } = snapshot.document
   return title('球場與現金', '管理球場儲值、贈送額度及場地預扣。', action(icon('plus') + '新增金流', 'entry', '', 'primary')) +
-    '<div class="metrics">' + Object.entries(sourceNames).map(([key, name]) => tile(name, money(result.funds[key]), '目前餘額', 'wallet')).join('') + '</div>' +
+    '<div class="metrics two">' + tile(sourceNames.cash, money(result.funds.cash), '目前餘額', 'wallet') + venueBalanceTile() + '</div>' +
     '<section>' + heading('金流紀錄') + '<div class="card">' + (sorted(entries).map(e => row(e.type === 'opening' ? '期初餘額' : entryNames[e.type],
       esc([e.day, accounts.find(a => a.id === e.account)?.name, sourceNames[e.source], e.note].filter(Boolean).join(' ・ ')),
       '<strong>' + money(e.amount) + '</strong>' + (e.type === 'opening' ? '' : action('編輯', 'entry', e.id, 'quiet')), icon('wallet'))).join('') || blank('尚未記錄金流。')) + '</div></section>'
@@ -114,16 +135,16 @@ function funds() {
 function reports() {
   const stats = result.monthly.get(month)
   const roster = snapshot.document.people
+  const venueIncome = (stats?.venueFlow.venue.income ?? 0) + (stats?.venueFlow.bonus.income ?? 0)
+  const venueExpense = (stats?.venueFlow.venue.expense ?? 0) + (stats?.venueFlow.bonus.expense ?? 0)
   return title('月報與備份', '查看每月收支、出席人次並管理 Excel 備份。') +
     '<div class="filters">' + input('統計月份', 'reportMonth', month, 'month') + '</div>' +
     '<div class="metrics">' + tile('現金收入', money(stats?.income ?? 0), '本月實收現金', 'wallet') +
     tile('現金支出', money(stats?.expense ?? 0), '本月實付現金', 'wallet') +
     tile('出席', (stats?.visits ?? 0) + ' <em>人次</em>', '已結算 ' + (stats?.settled ?? 0) + ' 場' + (stats?.legacy ? ' ・ 舊表 ' + stats.legacy + ' 場' : ''), 'people') + '</div>' +
-    '<section>' + heading('球場額度變動') + '<div class="card">' + ['venue', 'bonus'].map(source => {
-      const flow = stats?.venueFlow[source]
-      return row(sourceNames[source], '增加 ' + money(flow?.income ?? 0) + ' ・ 使用 ' + money(flow?.expense ?? 0),
-        '淨額 ' + money(stats?.[source] ?? 0))
-    }).join('') + '</div></section>' +
+    '<section>' + heading('球場額度變動') + '<div class="card">' +
+    row(sourceNames.venueCombined, '增加 ' + money(venueIncome) + ' ・ 使用 ' + money(venueExpense),
+      '淨額 ' + money(venueIncome - venueExpense)) + '</div></section>' +
     '<section>' + heading('個人出席') + '<div class="card">' + (roster.map(p => row(esc(p.name), kinds[p.kind],
       (stats?.byPerson.get(p.id) ?? 0) + ' 次')).join('') || blank('尚未建立出席名單。')) + '</div></section>' +
     '<section>' + heading('匯入與備份') + '<div class="card backup"><p>支援 Excel 範本及 JSON 備份。匯入前會顯示筆數供你核對，確認後才會取代現有資料。</p><div class="quick">' +
@@ -190,6 +211,9 @@ function editor(label, fields, onSubmit, afterRender, submitLabel = '儲存') {
 }
 async function commit(data) {
   const next = calculate(data)
+  for (const batch of data.batches) {
+    if (batch.hidden && next.inventory.get(batch.id) > 0) delete batch.hidden
+  }
   const active = snapshot
   const updated = await save(data, active.revision)
   if (snapshot !== active) return
@@ -221,15 +245,29 @@ function editPerson(id) {
     select('使用帳戶', 'account', choices, record?.account, fixed ? 'disabled' : '') +
     (fixed ? '<p class="hint">此人已有結算紀錄，帳戶已鎖定以保留歷史扣款。</p>' : ''), form => {
     const account = data.accounts.find(a => a.id === (fixed ? record.account : form.get('account')))
-    return write('people', { id: id || uid(), name: form.get('name').trim(), kind: account.kind, account: account.id })
+    return write('people', { ...record, id: id || uid(), name: form.get('name').trim(), kind: account.kind, account: account.id })
   })
 }
+async function togglePerson(id) {
+  const person = snapshot.document.people.find(p => p.id === id)
+  if (!person) return
+  await write('people', { ...person, hidden: !person.hidden })
+  message(person.hidden ? '已恢復到名單' : '已隱藏')
+}
+
 function editBatch(id) {
   const record = snapshot.document.batches.find(b => b.id === id)
   editor(record ? '編輯購入批次' : '登記購球', shortText('批次名稱', 'name', record?.name) +
     input('購入日期', 'day', record?.day ?? today(), 'date') + number('購入總顆數', 'quantity', record?.quantity ?? 12, 1) +
     number('實付總金額（元）', 'paid', record?.paid ?? ''), form =>
-    write('batches', { id: id || uid(), name: form.get('name').trim(), day: form.get('day'), quantity: +form.get('quantity'), paid: +form.get('paid') }))
+    write('batches', { ...record, id: id || uid(), name: form.get('name').trim(), day: form.get('day'), quantity: +form.get('quantity'), paid: +form.get('paid') }))
+}
+function removeBatch(id) {
+  const batch = snapshot.document.batches.find(b => b.id === id)
+  if (!batch || result.inventory.get(id) !== 0) throw new Error('只有零庫存批次可以刪除。')
+  editor('刪除零庫存批次', '<p>' + esc(batch.name) + '</p>' +
+    '<p>刪除後會從庫存清單及新活動的耗球選項移除，歷史耗球和購球支出仍可核對。</p>',
+  () => write('batches', { ...batch, hidden: true }), undefined, '確認刪除')
 }
 function editEntry(id) {
   const data = snapshot.document
@@ -242,7 +280,7 @@ function editEntry(id) {
     input('日期', 'day', record?.day ?? today(), 'date') +
     number('金額（元）', 'amount', record?.amount ?? '', 1) +
     '<div data-deposit>' + select('儲值帳戶', 'account', { '': '選擇帳戶', ...options(data.accounts) }, record?.account) + '</div>' +
-    '<div data-prepaid>' + select('付款來源', 'source', sourceNames, record?.source, linked ? 'disabled' : '') + '</div>' +
+    '<div data-prepaid>' + select('付款來源', 'source', paymentOptions(record?.source), record?.source, linked ? 'disabled' : '') + '</div>' +
     input('備註', 'note', record?.note, 'text', false, 'maxlength="100"') +
     (linked ? '<p class="hint">已有活動連結。若需更改預扣金額或來源，請先解除活動的預扣連結。</p>' : ''),
     form => {
@@ -291,16 +329,16 @@ function editEvent(id) {
   const used = new Map(record?.usage.map(u => [u.batch, u.quantity]))
   const linkedElsewhere = new Set(data.events.filter(e => e.id !== id).map(e => e.prepaid))
   const advance = data.entries.filter(e => e.type === 'venuePrepaid' && !linkedElsewhere.has(e.id))
-  const attendees = data.people.map(person => {
+  const attendees = data.people.filter(person => !person.hidden || selected.has(person.id)).map(person => {
     const id = esc(person.id)
     const payment = selected.get(person.id)
     return '<div class="attendance"><label class="check"><input type="checkbox" name="attendee" value="' + id + '"' +
-      (payment ? ' checked' : '') + '>' + esc(person.name) + ' <small>' + kinds[person.kind] + '</small></label>' +
+      (payment ? ' checked' : '') + '>' + esc(person.name) + ' <small>' + kinds[person.kind] + (person.hidden ? '・已隱藏' : '') + '</small></label>' +
       (person.kind === 'guest' ? '<div class="guest-payment" data-guest="' + id + '"' + (payment ? '' : ' hidden') + '>' +
       number('實收金額（元）', 'amount-' + id, payment?.amount ?? 0) +
       select('收款方式', 'method-' + id, { cash: '現金', balance: '扣預繳款' }, payment?.method) + '</div>' : '') + '</div>'
   }).join('')
-  const loads = sorted(data.batches).map(batch => {
+  const loads = sorted(data.batches.filter(batch => !isRemovedBatch(batch) || used.has(batch.id))).map(batch => {
     const previous = used.get(batch.id) ?? 0
     const remaining = result.inventory.get(batch.id) + (record?.status === 'settled' ? previous : 0)
     const label = esc(batch.name) + '（' + (batch.opening == null ? esc(batch.day) : '期初庫存') + '）'
@@ -310,7 +348,7 @@ function editEvent(id) {
     '<div class="fields">' + input('活動日期', 'day', record?.day ?? today(), 'date') +
     select('活動狀態', 'status', activityOptions, record?.status ?? 'pending') + '</div>' +
     '<div data-active><div class="fields">' + number('場地費（元）', 'venue', record?.venue ?? 0) +
-    select('場地費來源', 'source', sourceNames, record?.source ?? 'cash') + '</div>' +
+    select('場地費來源', 'source', paymentOptions(record?.source), record?.source ?? 'cash') + '</div>' +
     select('關聯場地預扣', 'prepaid', { '': '沒有預扣', ...Object.fromEntries(advance.map(e =>
       [e.id, [e.day, sourceNames[e.source], money(e.amount), e.note].filter(Boolean).join(' ・ ')])) }, record?.prepaid ?? '') +
     '<fieldset><legend>出席名單</legend>' + (attendees || '<p class="hint">請先建立團員或臨打名單。</p>') + '</fieldset>' +
@@ -344,7 +382,12 @@ function editEvent(id) {
       form.oninput = refresh
       form.elements.prepaid.onchange = () => {
         const entry = advance.find(e => e.id === form.elements.prepaid.value)
-        if (entry) { form.elements.venue.value = entry.amount; form.elements.source.value = entry.source }
+        if (entry) {
+          form.elements.venue.value = entry.amount
+          const source = form.elements.source
+          source.replaceChildren(...Object.entries(paymentOptions(entry.source)).map(([key, label]) => new Option(label, key)))
+          source.value = entry.source
+        }
         refresh()
       }
       refresh()
@@ -384,7 +427,7 @@ function clearSession() {
 }
 const handlers = {
   navigate: name => { page = name; render(); window.scrollTo(0, 0) },
-  account: editAccount, person: editPerson, batch: editBatch, entry: editEntry, event: editEvent,
+  account: editAccount, person: editPerson, togglePerson, batch: editBatch, removeBatch, entry: editEntry, event: editEvent,
   export: () => download(false), exportJson: () => download(false, true), template: () => download(true),
   logout: async () => {
     clearSession()
