@@ -50,6 +50,10 @@ function activityRows(events) {
   }).join('') || blank('沒有符合條件的活動。')
 }
 
+function isRemovedBatch(batch) {
+  return batch.hidden && result.inventory.get(batch.id) === 0
+}
+
 function lowAccounts() {
   return snapshot.document.accounts.filter(a => a.kind === 'member' && result.balances.get(a.id) < 200)
 }
@@ -67,7 +71,7 @@ function dashboard() {
     '<div><span>本月支出</span><strong>' + money(current?.expense ?? 0) + '</strong></div></div></section>' +
     '<div class="metrics">' + tile('球場儲值', money(result.funds.venue), '可用儲值額度', 'wallet') +
     tile('球場贈送', money(result.funds.bonus), '可用贈送額度', 'box') +
-    tile('羽球庫存', units + ' <em>顆</em>', data.batches.length + ' 個購入批次', 'box') + '</div>' +
+    tile('羽球庫存', units + ' <em>顆</em>', data.batches.filter(batch => !isRemovedBatch(batch)).length + ' 個購入批次', 'box') + '</div>' +
     (low.length ? '<div class="low">' + icon('alert') + '<div><strong>' + low.length + ' 個公積金帳戶低於 NT$ 200</strong><small>' +
     low.slice(0, 3).map(a => esc(a.name)).join('、') + '</small></div>' + nav('查看帳戶', 'people', 'quiet') + '</div>' : '') +
     '<section>' + heading('近期活動', nav('所有活動 ' + icon('arrow'), 'calendar', 'quiet')) +
@@ -83,8 +87,12 @@ function activities() {
 }
 function people() {
   const { people, accounts } = snapshot.document
-  const roster = kind => people.filter(p => p.kind === kind).map(p => row(esc(p.name),
-    esc(accounts.find(a => a.id === p.account).name) + ' ・ ' + result.attendance.get(p.id) + ' 次出席', action('編輯', 'person', p.id, 'quiet'), icon('people'))).join('')
+  const personRow = p => row(esc(p.name),
+    esc(accounts.find(a => a.id === p.account).name) + ' ・ ' + result.attendance.get(p.id) + ' 次出席',
+    p.hidden ? action('恢復', 'togglePerson', p.id, 'quiet')
+      : action('編輯', 'person', p.id, 'quiet') + action('隱藏', 'togglePerson', p.id, 'quiet'), icon('people'))
+  const roster = kind => people.filter(p => p.kind === kind && !p.hidden).map(personRow).join('')
+  const hidden = people.filter(p => p.hidden)
   return title('團員與臨打', '管理出席名單、共用公積金與臨打預繳。', action(icon('plus') + '新增名單', 'person', '', 'primary')) +
     '<section>' + heading('帳戶', '<div class="quick">' + action('新增帳戶', 'account') + action('儲值', 'entry', 'deposit') + '</div>') +
     '<div class="card">' + (accounts.map(a => {
@@ -94,14 +102,21 @@ function people() {
         '<strong>' + money(balance) + '</strong>' + action('編輯', 'account', a.id, 'quiet'), icon('wallet'), low ? 'warning' : '')
     }).join('') || blank('新增帳戶後，即可建立團員或臨打名單。')) + '</div></section>' +
     '<section>' + heading('團員名單') + '<div class="card">' + (roster('member') || blank('尚未新增團員。')) + '</div></section>' +
-    '<section>' + heading('臨打朋友') + '<div class="card">' + (roster('guest') || blank('尚未新增臨打朋友。')) + '</div></section>'
+    '<section>' + heading('臨打朋友') + '<div class="card">' + (roster('guest') || blank('尚未新增臨打朋友。')) + '</div></section>' +
+    (hidden.length ? '<details class="hidden-roster"><summary>已隱藏名單（' + hidden.length + '）</summary>' +
+      '<div class="card">' + hidden.map(personRow).join('') + '</div></details>' : '')
 }
 function stock() {
-  const batches = sorted(snapshot.document.batches)
+  const batches = sorted(snapshot.document.batches.filter(batch => !isRemovedBatch(batch)))
   return title('羽球庫存', '依購入批次管理數量與每顆成本。', action(icon('plus') + '登記購球', 'batch', '', 'primary')) +
-    '<div class="card">' + (batches.map(b => row(esc(b.name), esc(b.day) + ' ・ 每顆約 ' + money(b.paid / b.quantity) +
-      (b.opening == null ? ' ・ 購入 ' + b.quantity + ' 顆' : ' ・ 期初 ' + b.opening + ' 顆'),
-      '<strong>剩 ' + result.inventory.get(b.id) + ' 顆</strong>' + (b.opening == null ? action('編輯', 'batch', b.id, 'quiet') : ''), icon('box'))).join('') || blank('尚未記錄羽球購入。')) + '</div>'
+    '<div class="card">' + (batches.map(b => {
+      const remaining = result.inventory.get(b.id)
+      const edit = b.opening == null ? action('編輯', 'batch', b.id, 'quiet') : ''
+      const remove = remaining === 0 ? action('刪除', 'removeBatch', b.id, 'quiet danger') : ''
+      return row(esc(b.name), esc(b.day) + ' ・ 每顆約 ' + money(b.paid / b.quantity) +
+        (b.opening == null ? ' ・ 購入 ' + b.quantity + ' 顆' : ' ・ 期初 ' + b.opening + ' 顆'),
+        '<strong>剩 ' + remaining + ' 顆</strong>' + edit + remove, icon('box'))
+    }).join('') || blank('目前沒有顯示中的羽球批次。')) + '</div>'
 }
 function funds() {
   const { entries, accounts } = snapshot.document
@@ -190,6 +205,9 @@ function editor(label, fields, onSubmit, afterRender, submitLabel = '儲存') {
 }
 async function commit(data) {
   const next = calculate(data)
+  for (const batch of data.batches) {
+    if (batch.hidden && next.inventory.get(batch.id) > 0) delete batch.hidden
+  }
   const active = snapshot
   const updated = await save(data, active.revision)
   if (snapshot !== active) return
@@ -221,15 +239,29 @@ function editPerson(id) {
     select('使用帳戶', 'account', choices, record?.account, fixed ? 'disabled' : '') +
     (fixed ? '<p class="hint">此人已有結算紀錄，帳戶已鎖定以保留歷史扣款。</p>' : ''), form => {
     const account = data.accounts.find(a => a.id === (fixed ? record.account : form.get('account')))
-    return write('people', { id: id || uid(), name: form.get('name').trim(), kind: account.kind, account: account.id })
+    return write('people', { ...record, id: id || uid(), name: form.get('name').trim(), kind: account.kind, account: account.id })
   })
 }
+async function togglePerson(id) {
+  const person = snapshot.document.people.find(p => p.id === id)
+  if (!person) return
+  await write('people', { ...person, hidden: !person.hidden })
+  message(person.hidden ? '已恢復到名單' : '已隱藏')
+}
+
 function editBatch(id) {
   const record = snapshot.document.batches.find(b => b.id === id)
   editor(record ? '編輯購入批次' : '登記購球', shortText('批次名稱', 'name', record?.name) +
     input('購入日期', 'day', record?.day ?? today(), 'date') + number('購入總顆數', 'quantity', record?.quantity ?? 12, 1) +
     number('實付總金額（元）', 'paid', record?.paid ?? ''), form =>
-    write('batches', { id: id || uid(), name: form.get('name').trim(), day: form.get('day'), quantity: +form.get('quantity'), paid: +form.get('paid') }))
+    write('batches', { ...record, id: id || uid(), name: form.get('name').trim(), day: form.get('day'), quantity: +form.get('quantity'), paid: +form.get('paid') }))
+}
+function removeBatch(id) {
+  const batch = snapshot.document.batches.find(b => b.id === id)
+  if (!batch || result.inventory.get(id) !== 0) throw new Error('只有零庫存批次可以刪除。')
+  editor('刪除零庫存批次', '<p>' + esc(batch.name) + '</p>' +
+    '<p>刪除後會從庫存清單及新活動的耗球選項移除，歷史耗球和購球支出仍可核對。</p>',
+  () => write('batches', { ...batch, hidden: true }), undefined, '確認刪除')
 }
 function editEntry(id) {
   const data = snapshot.document
@@ -291,16 +323,16 @@ function editEvent(id) {
   const used = new Map(record?.usage.map(u => [u.batch, u.quantity]))
   const linkedElsewhere = new Set(data.events.filter(e => e.id !== id).map(e => e.prepaid))
   const advance = data.entries.filter(e => e.type === 'venuePrepaid' && !linkedElsewhere.has(e.id))
-  const attendees = data.people.map(person => {
+  const attendees = data.people.filter(person => !person.hidden || selected.has(person.id)).map(person => {
     const id = esc(person.id)
     const payment = selected.get(person.id)
     return '<div class="attendance"><label class="check"><input type="checkbox" name="attendee" value="' + id + '"' +
-      (payment ? ' checked' : '') + '>' + esc(person.name) + ' <small>' + kinds[person.kind] + '</small></label>' +
+      (payment ? ' checked' : '') + '>' + esc(person.name) + ' <small>' + kinds[person.kind] + (person.hidden ? '・已隱藏' : '') + '</small></label>' +
       (person.kind === 'guest' ? '<div class="guest-payment" data-guest="' + id + '"' + (payment ? '' : ' hidden') + '>' +
       number('實收金額（元）', 'amount-' + id, payment?.amount ?? 0) +
       select('收款方式', 'method-' + id, { cash: '現金', balance: '扣預繳款' }, payment?.method) + '</div>' : '') + '</div>'
   }).join('')
-  const loads = sorted(data.batches).map(batch => {
+  const loads = sorted(data.batches.filter(batch => !isRemovedBatch(batch) || used.has(batch.id))).map(batch => {
     const previous = used.get(batch.id) ?? 0
     const remaining = result.inventory.get(batch.id) + (record?.status === 'settled' ? previous : 0)
     const label = esc(batch.name) + '（' + (batch.opening == null ? esc(batch.day) : '期初庫存') + '）'
@@ -384,7 +416,7 @@ function clearSession() {
 }
 const handlers = {
   navigate: name => { page = name; render(); window.scrollTo(0, 0) },
-  account: editAccount, person: editPerson, batch: editBatch, entry: editEntry, event: editEvent,
+  account: editAccount, person: editPerson, togglePerson, batch: editBatch, removeBatch, entry: editEntry, event: editEvent,
   export: () => download(false), exportJson: () => download(false, true), template: () => download(true),
   logout: async () => {
     clearSession()

@@ -8,7 +8,7 @@ const sheets = {
   batches: ['羽球', ['id', 'day', 'name', 'quantity', 'paid']],
   events: ['活動', ['id', 'day', 'name', 'status', 'venue', 'source', 'prepaid', 'payments', 'usage']]
 }
-const extensions = { batches: ['opening'], events: ['extraGuests', 'originalShare', 'note'] }
+const extensions = { people: ['hidden'], batches: ['opening', 'hidden'], events: ['extraGuests', 'originalShare', 'note'] }
 const nested = ['payments', 'usage']
 
 export async function exportWorkbook(data) {
@@ -38,8 +38,8 @@ export async function importWorkbook(buffer) {
   for (const [key, [title, required]] of Object.entries(sheets)) {
     const sheet = book.getWorksheet(title)
     const count = sheet?.getRow(1).actualCellCount
-    const columns = count === required.length ? required : [...required, ...(extensions[key] ?? [])]
-    if (!sheet || count !== columns.length
+    const columns = [...required, ...(extensions[key] ?? [])].slice(0, count)
+    if (!sheet || count < required.length || count !== columns.length
       || columns.some((column, index) => sheet.getRow(1).getCell(index + 1).value !== column)) {
       throw new Error('工作表或欄位不符：' + title)
     }
@@ -51,6 +51,10 @@ export async function importWorkbook(buffer) {
         let value = row.getCell(offset + 1).value
         if (value === null || value === '') continue
         if (value instanceof Date && column === 'day') value = value.toISOString().slice(0, 10)
+        if (column === 'hidden' && [true, false, 0, 1].includes(value)) {
+          record.hidden = Boolean(value)
+          continue
+        }
         if (typeof value !== 'string' && typeof value !== 'number') throw new Error(title + '第 ' + index + ' 列含有公式或不支援的值')
         record[column] = nested.includes(column) ? JSON.parse(value) : value
       }

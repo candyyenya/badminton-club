@@ -33,6 +33,9 @@ main.shell { padding-top: 29px }
 .secondary { background: var(--cream); border: 1px solid #dce3d6 }
 .quiet { background: transparent; padding-inline: 7px }
 .quiet svg { width: 15px }
+.quiet.danger { color: #8a271c }
+.hidden-roster { margin-top: 20px }
+.hidden-roster summary { padding: 12px 0; cursor: pointer; font-weight: 600; color: var(--forest) }
 .primary:hover { background: #215a45 }
 .secondary:hover, .quiet:hover { background: #e1eadc }
 .hero { color: white; padding: 25px; border-radius: 20px; background: linear-gradient(117deg, #12382d, #235342); display: grid; grid-template-columns: 1.2fr 1fr; gap: 23px; overflow: hidden }

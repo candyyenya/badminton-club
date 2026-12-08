@@ -73,6 +73,7 @@ export function calculate(data) {
   }
   for (const person of people.values()) {
     requireThat(named(person.name) && accounts.get(person.account)?.kind === person.kind, '名單與公積金帳戶類型不符')
+    requireThat(person.hidden == null || typeof person.hidden === 'boolean', '名單隱藏值無效')
     attendance.set(person.id, 0)
   }
 
@@ -113,6 +114,7 @@ export function calculate(data) {
 
   for (const batch of batches.values()) {
     requireThat(date(batch.day) && named(batch.name) && integer(batch.quantity, 1) && integer(batch.paid), '羽球批次資料無效')
+    requireThat(batch.hidden == null || typeof batch.hidden === 'boolean', '批次隱藏值無效')
     if (batch.opening == null) {
       inventory.set(batch.id, batch.quantity)
       post(batch.day, 'cash', -batch.paid)
