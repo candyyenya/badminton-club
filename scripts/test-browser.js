@@ -179,6 +179,8 @@ try {
   let writes = 0
   let storedDocument = sample
   let storedRevision = 0
+  let username = 'test.admin'
+  let password = 'example-password'
   const user = { id: '11111111-1111-1111-1111-111111111111', email: 'admin@example.test', aud: 'authenticated' }
   const token = [Buffer.from('{"alg":"HS256"}').toString('base64url'),
     Buffer.from(JSON.stringify({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url'), 'test'].join('.')
@@ -188,12 +190,31 @@ try {
     const headers = {
       'access-control-allow-origin': base,
       'access-control-allow-headers': request.headers()['access-control-request-headers'] || '*',
-      'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS'
+      'access-control-allow-methods': 'GET, POST, PUT, PATCH, OPTIONS'
     }
     if (request.method() === 'OPTIONS') {
       await route.fulfill({ status: 204, headers })
-    } else if (url.pathname === '/auth/v1/token') {
-      await route.fulfill({ headers, json: { access_token: token, refresh_token: 'test', token_type: 'bearer', expires_in: 3600, user } })
+    } else if (url.pathname === '/functions/v1/admin-login') {
+      const credentials = request.postDataJSON()
+      if (credentials.username === username && credentials.password === password) {
+        await route.fulfill({ headers, json: { access_token: token, refresh_token: 'test' } })
+      } else {
+        await route.fulfill({ headers, status: 401, json: { error: 'invalid_credentials' } })
+      }
+    } else if (url.pathname === '/auth/v1/user') {
+      assert.equal(request.headers().authorization, 'Bearer ' + token)
+      if (request.method() === 'PUT') {
+        const data = request.postDataJSON()
+        assert.equal(data.current_password, password)
+        password = data.password
+      }
+      await route.fulfill({ headers, json: user })
+    } else if (url.pathname === '/rest/v1/club_admin_logins') {
+      assert.equal(request.headers().authorization, 'Bearer ' + token)
+      assert.equal(request.method(), 'PATCH')
+      assert.equal(url.searchParams.get('user_id'), 'eq.' + user.id)
+      username = request.postDataJSON().username
+      await route.fulfill({ headers, json: [{ username }] })
     } else if (url.pathname === '/auth/v1/logout') {
       await route.fulfill({ status: 204, headers })
     } else if (url.pathname === '/rest/v1/club_ledger') {
@@ -220,9 +241,9 @@ try {
     }
   })
   await adminPage.goto(base + '/app/')
-  const signIn = async () => {
-    await adminPage.getByLabel('電子郵件').fill(user.email)
-    await adminPage.getByLabel('密碼').fill('example-password')
+  const signIn = async (account = 'test.admin', secret = 'example-password') => {
+    await adminPage.getByLabel('管理員帳號').fill(account)
+    await adminPage.locator('#login').getByLabel('密碼', { exact: true }).fill(secret)
     await adminPage.getByRole('button', { name: '登入', exact: true }).click()
   }
   await signIn()
@@ -242,10 +263,30 @@ try {
   await adminPage.getByText('測試新帳戶', { exact: true }).waitFor()
   assert.equal(writes, 2)
   assert.equal(storedRevision, 1)
+  await adminPage.getByRole('button', { name: '帳號設定' }).click()
+  await adminPage.getByRole('button', { name: '變更帳號' }).click()
+  await adminPage.getByLabel('管理員帳號').fill('New.Admin')
+  await adminPage.getByRole('button', { name: '儲存', exact: true }).click()
+  await adminPage.getByText('new.admin', { exact: true }).waitFor()
+  await adminPage.getByRole('button', { name: '變更密碼' }).click()
+  await adminPage.getByLabel('目前密碼').fill('example-password')
+  await adminPage.getByLabel('新密碼', { exact: true }).fill('updated-password')
+  await adminPage.getByLabel('確認新密碼').fill('wrong-confirmation')
+  await adminPage.getByRole('button', { name: '儲存', exact: true }).click()
+  await adminPage.getByText('兩次輸入的新密碼不一致。').waitFor()
+  await adminPage.getByLabel('確認新密碼').fill('updated-password')
+  await adminPage.getByRole('button', { name: '儲存', exact: true }).click()
+  await adminPage.getByRole('dialog').waitFor({ state: 'hidden' })
   await adminPage.getByRole('button', { name: '登出' }).click()
   await adminPage.getByRole('heading', { name: '管理員登入' }).waitFor()
   assert.deepEqual(await adminPage.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0])
-  console.log('通過：Auth 介面、管理員讀寫、修改衝突與登出')
+  await signIn()
+  await adminPage.getByText('登入失敗，請確認管理員帳號和密碼。').waitFor()
+  await signIn('new.admin', 'updated-password')
+  await adminPage.getByRole('heading', { name: '財務總覽' }).waitFor()
+  await adminPage.getByRole('button', { name: '團員', exact: true }).click()
+  await adminPage.getByText('測試新帳戶', { exact: true }).waitFor()
+  console.log('通過：帳號登入、修改帳號與密碼、管理員讀寫、修改衝突與登出')
 } finally {
   await browser?.close()
   server?.close()
