@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { chromium, devices } from 'playwright-core'
 import { build } from 'vite'
 import { sample } from '../app/demo.js'
+import { exportWorkbook } from '../app/workbook.js'
 
 const directory = await mkdtemp(join(tmpdir(), 'badminton-browser-'))
 const demoDir = join(directory, 'demo')
@@ -73,6 +74,32 @@ try {
   await page.getByRole('heading', { name: '確認匯入 Excel' }).waitFor()
   await page.getByRole('button', { name: '確認取代' }).click()
   await page.getByText('已儲存', { exact: true }).waitFor()
+  const oldBook = structuredClone(sample)
+  oldBook.entries = [{ id: 'opening-cash', day: '2026-12-07', type: 'opening', amount: 500, source: 'cash' }]
+  oldBook.batches[0].opening = 7
+  oldBook.events[0] = {
+    ...oldBook.events[0], name: '示範舊活動', status: 'legacy', originalShare: 240,
+    extraGuests: 2, payments: [{ person: 'person-1', visits: 2 }]
+  }
+  await page.locator('#workbook').setInputFiles({
+    name: 'legacy.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await exportWorkbook(oldBook))
+  })
+  await page.getByRole('heading', { name: '確認匯入 Excel' }).waitFor()
+  await page.getByRole('button', { name: '確認取代' }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '首頁', exact: true }).click()
+  await page.getByText('NT$ 500', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '庫存', exact: true }).click()
+  await page.getByText('剩 7 顆').waitFor()
+  await page.getByRole('button', { name: '活動', exact: true }).click()
+  await page.locator('[name=activityStatus]').selectOption('legacy')
+  await page.getByText(/4 人次/).waitFor()
+  await page.getByRole('button', { name: '查看', exact: true }).click()
+  await page.getByRole('dialog').getByText(/未記名臨打 2 人次/).waitFor()
+  await page.getByRole('dialog').getByText('原表每人分攤 NT$ 240').waitFor()
+  await page.getByRole('button', { name: '關閉', exact: true }).click()
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
   await page.reload()
   await page.waitForFunction(() => !!navigator.serviceWorker.controller)
