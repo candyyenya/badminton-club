@@ -2,7 +2,7 @@ export const empty = () => ({ people: [], accounts: [], entries: [], batches: []
 export const collections = Object.keys(empty())
 export const sources = ['cash', 'venue', 'bonus']
 export const sourceNames = { cash: '現金', venue: '球場儲值', bonus: '贈送額度' }
-export const stateNames = { pending: '未結算', settled: '已結算', rest: '休息' }
+export const stateNames = { pending: '未結算', settled: '已結算', rest: '休息', legacy: '舊表紀錄' }
 export function today() {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(new Date())
 }
@@ -50,7 +50,7 @@ export function calculate(data) {
   function month(day) {
     const key = day.slice(0, 7)
     if (!monthly.has(key)) monthly.set(key, {
-      income: 0, expense: 0, venue: 0, bonus: 0, visits: 0, settled: 0, byPerson: new Map(),
+      income: 0, expense: 0, venue: 0, bonus: 0, visits: 0, settled: 0, legacy: 0, byPerson: new Map(),
       venueFlow: { venue: { income: 0, expense: 0 }, bonus: { income: 0, expense: 0 } }
     })
     return monthly.get(key)
@@ -78,9 +78,14 @@ export function calculate(data) {
 
   for (const entry of entries.values()) {
     const { day, amount, type, account, source } = entry
-    requireThat(date(day) && integer(amount, 1), '金流日期或金額無效')
+    requireThat(date(day) && (type === 'opening' ? integer(amount, -100_000_000) : integer(amount, 1)), '金流日期或金額無效')
     requireThat(entry.note == null || (typeof entry.note === 'string' && entry.note.length <= 100), '金流備註格式無效')
     switch (type) {
+      case 'opening':
+        requireThat(account ? accounts.has(account) && !source : sources.includes(source), '期初餘額須對應單一帳戶或資金來源')
+        if (account) credit(account, amount)
+        else funds[source] += amount
+        break
       case 'deposit':
         requireThat(accounts.has(account), '儲值帳戶不存在')
         credit(account, amount)
@@ -108,8 +113,13 @@ export function calculate(data) {
 
   for (const batch of batches.values()) {
     requireThat(date(batch.day) && named(batch.name) && integer(batch.quantity, 1) && integer(batch.paid), '羽球批次資料無效')
-    inventory.set(batch.id, batch.quantity)
-    post(batch.day, 'cash', -batch.paid)
+    if (batch.opening == null) {
+      inventory.set(batch.id, batch.quantity)
+      post(batch.day, 'cash', -batch.paid)
+    } else {
+      requireThat(integer(batch.opening) && batch.opening <= batch.quantity, '批次期初庫存無效')
+      inventory.set(batch.id, batch.opening)
+    }
   }
 
   const events = [...data.events].sort((a, b) => String(a.day).localeCompare(String(b.day)) || a.id.localeCompare(b.id))
@@ -121,17 +131,29 @@ export function calculate(data) {
       requireThat(!payments.length && !usage.length && !venue && !event.prepaid, '休息活動不可登記出席、耗球或場地費')
       continue
     }
+    const legacy = status === 'legacy'
+    if (legacy) {
+      requireThat(event.extraGuests == null || integer(event.extraGuests) && event.extraGuests <= 100, '舊表未記名出席人次無效')
+      requireThat(event.originalShare == null || integer(event.originalShare), '舊表分攤無效')
+      requireThat(event.note == null || (typeof event.note === 'string' && event.note.length <= 500), '舊表備註格式無效')
+      requireThat(!event.prepaid, '舊表活動不需連結新的預扣紀錄')
+      const summary = month(day)
+      summary.visits += event.extraGuests ?? 0
+      summary.legacy++
+    }
     const roster = index(payments.map(row => ({ ...row, id: row.person })), '出席')
     for (const payment of roster.values()) {
       const person = people.get(payment.person)
       requireThat(person, '出席者不存在')
-      if (person.kind === 'guest') {
+      if (!legacy && person.kind === 'guest') {
         requireThat(integer(payment.amount) && ['cash', 'balance'].includes(payment.method), '臨打收費無效')
       }
-      attendance.set(person.id, attendance.get(person.id) + 1)
+      const visits = legacy ? payment.visits ?? 1 : 1
+      requireThat(integer(visits, 1) && visits <= 100, '出席人次無效')
+      attendance.set(person.id, attendance.get(person.id) + visits)
       const summary = month(day)
-      summary.visits++
-      summary.byPerson.set(person.id, (summary.byPerson.get(person.id) || 0) + 1)
+      summary.visits += visits
+      summary.byPerson.set(person.id, (summary.byPerson.get(person.id) || 0) + visits)
     }
     if (event.prepaid) {
       const record = entries.get(event.prepaid)
@@ -142,7 +164,7 @@ export function calculate(data) {
     const allocations = index(usage.map(row => ({ ...row, id: row.batch })), '耗球批次')
     for (const row of allocations.values()) {
       const batch = batches.get(row.batch)
-      requireThat(batch && batch.day <= day && integer(row.quantity, 1) && row.quantity <= batch.quantity, '耗球批次、日期或用量無效')
+      requireThat(batch && (legacy || batch.day <= day) && integer(row.quantity, 1) && row.quantity <= batch.quantity, '耗球批次、日期或用量無效')
     }
     if (status !== 'settled') continue
     requireThat(roster.size > 0, '結算至少需要一位出席者')

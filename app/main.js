@@ -13,6 +13,7 @@ const entryNames = {
   deposit: '帳戶儲值', venueTopup: '球場儲值', venueBonus: '球場贈送',
   venuePrepaid: '預扣場地費', cashIn: '其他現金收入', cashOut: '其他現金支出'
 }
+const activityOptions = Object.fromEntries(Object.entries(stateNames).filter(([status]) => status !== 'legacy'))
 const kinds = { member: '團員', guest: '臨打朋友' }
 const tabs = [
   ['home', '首頁'], ['calendar', '活動'], ['people', '團員'], ['box', '庫存'], ['chart', '報表']
@@ -40,9 +41,11 @@ function activityRows(events) {
   return events.map(event => {
     const settled = result.settlements.get(event.id)
     const label = esc(event.name) + ' <span class="pill ' + esc(event.status) + '">' + stateNames[event.status] + '</span>'
-    const sub = esc(event.day) + (event.status === 'rest' ? '' : ' ・ ' + event.payments.length + ' 人出席' +
+    const legacy = event.status === 'legacy'
+    const visits = legacy ? event.payments.reduce((sum, payment) => sum + (payment.visits ?? 1), event.extraGuests ?? 0) : event.payments.length
+    const sub = esc(event.day) + (event.status === 'rest' ? '' : ' ・ ' + visits + (legacy ? ' 人次' : ' 人出席') +
       (settled ? ' ・ 每人 ' + money(settled.share) : ''))
-    return row(label, sub, action('編輯', 'event', event.id, 'quiet'), icon('calendar'))
+    return row(label, sub, action(legacy ? '查看' : '編輯', 'event', event.id, 'quiet'), icon('calendar'))
   }).join('') || blank('沒有符合條件的活動。')
 }
 
@@ -95,16 +98,17 @@ function people() {
 function stock() {
   const batches = sorted(snapshot.document.batches)
   return title('羽球庫存', '依購入批次管理數量與每顆成本。', action(icon('plus') + '登記購球', 'batch', '', 'primary')) +
-    '<div class="card">' + (batches.map(b => row(esc(b.name), esc(b.day) + ' ・ 每顆約 ' + money(b.paid / b.quantity) + ' ・ 購入 ' + b.quantity + ' 顆',
-      '<strong>剩 ' + result.inventory.get(b.id) + ' 顆</strong>' + action('編輯', 'batch', b.id, 'quiet'), icon('box'))).join('') || blank('尚未記錄羽球購入。')) + '</div>'
+    '<div class="card">' + (batches.map(b => row(esc(b.name), esc(b.day) + ' ・ 每顆約 ' + money(b.paid / b.quantity) +
+      (b.opening == null ? ' ・ 購入 ' + b.quantity + ' 顆' : ' ・ 期初 ' + b.opening + ' 顆'),
+      '<strong>剩 ' + result.inventory.get(b.id) + ' 顆</strong>' + (b.opening == null ? action('編輯', 'batch', b.id, 'quiet') : ''), icon('box'))).join('') || blank('尚未記錄羽球購入。')) + '</div>'
 }
 function funds() {
   const { entries, accounts } = snapshot.document
   return title('球場與現金', '管理球場儲值、贈送額度及場地預扣。', action(icon('plus') + '新增金流', 'entry', '', 'primary')) +
     '<div class="metrics">' + Object.entries(sourceNames).map(([key, name]) => tile(name, money(result.funds[key]), '目前餘額', 'wallet')).join('') + '</div>' +
-    '<section>' + heading('金流紀錄') + '<div class="card">' + (sorted(entries).map(e => row(entryNames[e.type],
+    '<section>' + heading('金流紀錄') + '<div class="card">' + (sorted(entries).map(e => row(e.type === 'opening' ? '期初餘額' : entryNames[e.type],
       esc([e.day, accounts.find(a => a.id === e.account)?.name, sourceNames[e.source], e.note].filter(Boolean).join(' ・ ')),
-      '<strong>' + money(e.amount) + '</strong>' + action('編輯', 'entry', e.id, 'quiet'), icon('wallet'))).join('') || blank('尚未記錄金流。')) + '</div></section>'
+      '<strong>' + money(e.amount) + '</strong>' + (e.type === 'opening' ? '' : action('編輯', 'entry', e.id, 'quiet')), icon('wallet'))).join('') || blank('尚未記錄金流。')) + '</div></section>'
 }
 function reports() {
   const stats = result.monthly.get(month)
@@ -113,7 +117,7 @@ function reports() {
     '<div class="filters">' + input('統計月份', 'reportMonth', month, 'month') + '</div>' +
     '<div class="metrics">' + tile('現金收入', money(stats?.income ?? 0), '本月實收現金', 'wallet') +
     tile('現金支出', money(stats?.expense ?? 0), '本月實付現金', 'wallet') +
-    tile('出席', (stats?.visits ?? 0) + ' <em>人次</em>', '已結算 ' + (stats?.settled ?? 0) + ' 場', 'people') + '</div>' +
+    tile('出席', (stats?.visits ?? 0) + ' <em>人次</em>', '已結算 ' + (stats?.settled ?? 0) + ' 場' + (stats?.legacy ? ' ・ 舊表 ' + stats.legacy + ' 場' : ''), 'people') + '</div>' +
     '<section>' + heading('球場額度變動') + '<div class="card">' + ['venue', 'bonus'].map(source => {
       const flow = stats?.venueFlow[source]
       return row(sourceNames[source], '增加 ' + money(flow?.income ?? 0) + ' ・ 使用 ' + money(flow?.expense ?? 0),
@@ -263,6 +267,25 @@ function editEvent(id) {
   const newId = id || uid()
   const data = snapshot.document
   const record = data.events.find(e => e.id === id)
+  if (record?.status === 'legacy') {
+    const roster = record.payments.map(payment => {
+      const person = data.people.find(p => p.id === payment.person)
+      return esc(person.name) + ((payment.visits ?? 1) > 1 ? ' × ' + payment.visits : '')
+    })
+    if (record.extraGuests) roster.push('未記名臨打 ' + record.extraGuests + ' 人次')
+    const usage = record.usage.map(item => esc(data.batches.find(batch => batch.id === item.batch).name) + ' × ' + item.quantity)
+    dialog.innerHTML = '<div class="dialog-title"><h2>' + esc(record.name) + '</h2><form method="dialog">' +
+      '<button class="quiet" aria-label="關閉">✕</button></form></div><div class="dialog-body">' +
+      '<p>' + esc(record.day) + ' ・ 舊表紀錄</p><p>場地費 ' + money(record.venue) + '</p>' +
+      (record.originalShare != null ? '<p>原表每人分攤 ' + money(record.originalShare) + '</p>' : '') +
+      '<p>出席名單　' + (roster.join('、') || '未登記') + '</p>' +
+      (usage.length ? '<p>耗球　' + usage.join('、') + '</p>' : '') +
+      (record.note ? '<p>' + esc(record.note) + '</p>' : '') +
+      '<p class="hint">已納入舊表結餘核對，僅供查閱。</p></div>'
+    dialog.oncancel = null
+    if (!dialog.open) dialog.showModal()
+    return
+  }
   const selected = new Map(record?.payments.map(p => [p.person, p]))
   const used = new Map(record?.usage.map(u => [u.batch, u.quantity]))
   const linkedElsewhere = new Set(data.events.filter(e => e.id !== id).map(e => e.prepaid))
@@ -280,7 +303,7 @@ function editEvent(id) {
     'batch-' + batch.id, used.get(batch.id) ?? 0)).join('')
   editor(record ? '編輯活動' : '新增活動', shortText('活動名稱', 'name', record?.name) +
     '<div class="fields">' + input('活動日期', 'day', record?.day ?? today(), 'date') +
-    select('活動狀態', 'status', stateNames, record?.status ?? 'pending') + '</div>' +
+    select('活動狀態', 'status', activityOptions, record?.status ?? 'pending') + '</div>' +
     '<div data-active><div class="fields">' + number('場地費（元）', 'venue', record?.venue ?? 0) +
     select('場地費來源', 'source', sourceNames, record?.source ?? 'cash') + '</div>' +
     select('關聯場地預扣', 'prepaid', { '': '沒有預扣', ...Object.fromEntries(advance.map(e =>

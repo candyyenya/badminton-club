@@ -8,12 +8,14 @@ const sheets = {
   batches: ['羽球', ['id', 'day', 'name', 'quantity', 'paid']],
   events: ['活動', ['id', 'day', 'name', 'status', 'venue', 'source', 'prepaid', 'payments', 'usage']]
 }
+const extensions = { batches: ['opening'], events: ['extraGuests', 'originalShare', 'note'] }
 const nested = ['payments', 'usage']
 
 export async function exportWorkbook(data) {
   calculate(data)
   const book = new ExcelJS.Workbook()
-  for (const [key, [title, columns]] of Object.entries(sheets)) {
+  for (const [key, [title, required]] of Object.entries(sheets)) {
+    const columns = [...required, ...(extensions[key] ?? [])]
     const sheet = book.addWorksheet(title, { views: [{ state: 'frozen', ySplit: 1 }] })
     sheet.columns = columns.map(header => ({ header, width: nested.includes(header) ? 50 : 22 }))
     sheet.getRow(1).font = { bold: true }
@@ -29,9 +31,11 @@ export async function importWorkbook(buffer) {
   const book = new ExcelJS.Workbook()
   await book.xlsx.load(buffer)
   const data = empty()
-  for (const [key, [title, columns]] of Object.entries(sheets)) {
+  for (const [key, [title, required]] of Object.entries(sheets)) {
     const sheet = book.getWorksheet(title)
-    if (!sheet || sheet.getRow(1).actualCellCount !== columns.length
+    const count = sheet?.getRow(1).actualCellCount
+    const columns = count === required.length ? required : [...required, ...(extensions[key] ?? [])]
+    if (!sheet || count !== columns.length
       || columns.some((column, index) => sheet.getRow(1).getCell(index + 1).value !== column)) {
       throw new Error('工作表或欄位不符：' + title)
     }
