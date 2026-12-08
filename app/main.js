@@ -1,12 +1,15 @@
 import './style.css'
 import { calculate, empty, sourceNames, stateNames, today } from './ledger.js'
-import { client, demo, load, save } from './store.js'
+import { changePassword, client, demo, load, renameAdmin, save, signIn } from './store.js'
 import { icon } from './icons.js'
 import { exportBackup, importBackup, maxBackupBytes } from './backup.js'
 
 const root = document.querySelector('#app')
 const dialog = document.querySelector('#editor')
 const notice = document.querySelector('#notice')
+dialog.addEventListener('close', () => {
+  if (!dialog.open) dialog.replaceChildren()
+})
 const paymentOptions = current => ({
   cash: sourceNames.cash, venueCombined: sourceNames.venueCombined,
   ...(['venue', 'bonus'].includes(current) ? { [current]: sourceNames[current] } : {})
@@ -23,7 +26,7 @@ const kinds = { member: '團員', guest: '臨打朋友' }
 const tabs = [
   ['home', '首頁'], ['calendar', '活動'], ['people', '團員'], ['box', '庫存'], ['chart', '報表']
 ]
-let snapshot, result, page = 'home', month = today().slice(0, 7), filterMonth = '', filterStatus = ''
+let snapshot, result, adminProfile, page = 'home', month = today().slice(0, 7), filterMonth = '', filterStatus = ''
 let timer
 function message(text, error = false) {
   notice.textContent = text
@@ -151,17 +154,24 @@ function reports() {
     action('匯出完整備份', 'export') + action('匯出 JSON 備份', 'exportJson') + action('下載空白範本', 'template') +
     '<label class="secondary file-button">選擇匯入檔<input type="file" id="workbook" accept=".xlsx,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json"></label></div></div></section>'
 }
-const screens = { home: dashboard, calendar: activities, people, box: stock, chart: reports, funds }
+function adminSettings() {
+  return title('帳號設定', '管理 App 的登入帳號和密碼。') + '<div class="card">' +
+    row('管理員帳號', esc(adminProfile.username), action('變更帳號', 'renameAdmin', '', 'quiet'), icon('people')) +
+    row('密碼', '更新下次登入使用的密碼。', action('變更密碼', 'changePassword', '', 'quiet')) + '</div>'
+}
+
+const screens = { home: dashboard, calendar: activities, people, box: stock, chart: reports, funds, settings: adminSettings }
 function render() {
   const logo = '<span class="brand"><img alt="" src="' + import.meta.env.BASE_URL + 'icon.svg"><span>羽球團管理</span></span>'
   if (!snapshot) {
     root.innerHTML = '<header><div class="shell">' + logo + '</div></header><main class="shell auth"><section class="card"><h1>管理員登入</h1>' +
-      (client ? '<form id="login">' + input('電子郵件', 'email', '', 'email') + input('密碼', 'password', '', 'password') +
+      (client ? '<form id="login">' + usernameInput() + input('密碼', 'password', '', 'password', true, 'autocomplete="current-password" maxlength="1024"') +
       '<button class="primary">登入</button><p class="form-error" role="alert"></p></form>' : '<p>請先設定 Supabase 連線，再部署正式版本。</p>') + '</section></main>'
     return
   }
   root.innerHTML = '<header><div class="shell">' + logo + '<div class="header-end">' +
-    (demo ? '<span class="demo">虛構資料 · 示範</span>' : action('登出', 'logout', '', 'header-button')) +
+    (demo ? '<span class="demo">虛構資料 · 示範</span>' : nav('帳號設定', 'settings', 'header-button') +
+      action('登出', 'logout', '', 'header-button')) +
     '</div></div></header><main class="shell">' + screens[page]() + '</main>' +
     '<nav aria-label="主要導覽"><div>' + tabs.map(([id, label]) => '<button data-action="navigate" data-id="' + id + '"' +
     (page === id ? ' aria-current="page"' : '') + '>' + icon(id) + '<span>' + label + '</span></button>').join('') + '</div></nav>'
@@ -171,6 +181,8 @@ function input(label, name, value = '', type = 'text', required = true, extra = 
   return '<label>' + label + '<input name="' + esc(name) + '" type="' + type + '" value="' + esc(value) + '"' +
     (required ? ' required' : '') + ' ' + extra + '></label>'
 }
+const usernameInput = (value = '') => input('管理員帳號', 'username', value, 'text', true,
+  'autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32"')
 const number = (label, name, value, min = 0) => input(label, name, value, 'number', true, 'min="' + min + '" max="100000000" step="1" inputmode="numeric"')
 const shortText = (label, name, value) => input(label, name, value, 'text', true, 'maxlength="100"')
 function select(label, name, choices, value, attributes = '') {
@@ -420,13 +432,36 @@ async function download(template, json = false) {
 function clearSession() {
   snapshot = undefined
   result = undefined
+  adminProfile = undefined
   page = 'home'
   if (dialog.open) dialog.close()
   message('')
   render()
 }
+function editUsername() {
+  editor('變更帳號', usernameInput(adminProfile.username) +
+    '<p class="hint">可用英文字母、數字、點、底線和連字號，長度 3–32 個字元。</p>', async form => {
+    const profile = adminProfile
+    const username = await renameAdmin(profile.id, form.get('username'))
+    if (adminProfile !== profile) return
+    adminProfile = { ...profile, username }
+    render()
+  })
+}
+
+function editPassword() {
+  editor('變更密碼', input('目前密碼', 'current', '', 'password', true, 'autocomplete="current-password" maxlength="1024"') +
+    input('新密碼', 'password', '', 'password', true, 'autocomplete="new-password" maxlength="1024"') +
+    input('確認新密碼', 'confirmation', '', 'password', true, 'autocomplete="new-password" maxlength="1024"'), form => {
+    const password = form.get('password')
+    if (password !== form.get('confirmation')) throw new Error('兩次輸入的新密碼不一致。')
+    return changePassword(form.get('current'), password)
+  })
+}
+
 const handlers = {
   navigate: name => { page = name; render(); window.scrollTo(0, 0) },
+  renameAdmin: editUsername, changePassword: editPassword,
   account: editAccount, person: editPerson, togglePerson, batch: editBatch, removeBatch, entry: editEntry, event: editEvent,
   export: () => download(false), exportJson: () => download(false, true), template: () => download(true),
   logout: async () => {
@@ -484,17 +519,17 @@ root.addEventListener('submit', async event => {
   button.disabled = true
   errorLine.textContent = ''
   try {
-    const { error } = await client.auth.signInWithPassword({ email: info.get('email'), password: info.get('password') })
-    if (error) throw new Error('登入失敗，請確認電子郵件及密碼。')
+    const profile = await signIn(info.get('username'), info.get('password'))
     const loaded = await load()
     result = calculate(loaded.document)
+    adminProfile = profile
     snapshot = loaded
     render()
   } catch (error) {
     await client.auth.signOut({ scope: 'local' })
     root.querySelector('.form-error').textContent = error.message
   } finally {
-    form.reset()
+    form.elements.password.value = ''
     button.disabled = false
   }
 })

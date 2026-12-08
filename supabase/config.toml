@@ -1,0 +1,4 @@
+project_id = "badminton-club"
+
+[functions.admin-login]
+verify_jwt = false

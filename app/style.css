@@ -23,6 +23,7 @@ header .shell { display: flex; min-height: 64px; justify-content: space-between;
 .brand { display: inline-flex; align-items: center; font-size: 1.04rem; font-weight: 800; gap: 10px; letter-spacing: .045em }
 .brand img { width: 37px; height: 37px }
 .demo { color: #e3ebd2; font-size: .76rem; border: 1px solid #597164; border-radius: 30px; padding: 6px 10px }
+.header-end { display: flex; align-items: center; flex-shrink: 0 }
 .header-button { background: transparent; color: white; padding-inline: 13px }
 main.shell { padding-top: 29px }
 .page-title, .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px }

@@ -49,6 +49,26 @@
 
 活動狀態 `legacy` 用於查閱舊表的場地費、原分攤、耗球和出席。名單的 `payments` 每人可有 `visits`，另以 `extraGuests` 保留未記名的出席人次。舊活動只計入出席，原收支留在來源檔案，庫存與公積金由期初結餘接續。可選填 `originalShare` 和 `note`。舊版 App 匯出的既有備份亦可讀取。
 
+## 管理員帳號與密碼
+
+登入 App 後，右上角選 **帳號設定 → 變更帳號** 或 **帳號設定 → 變更密碼**。變更密碼要輸入目前密碼。修改後下次登入使用新設定。帳號使用 3–32 個英文字母、數字、點、底線或連字號，第一個字元須為字母或數字。登入帳號不分大小寫。
+
+### 既有專案切換成帳號登入
+
+**請先完成以下設定，再合併含帳號登入的 PR。** 這會把登入帳號指向你原有的 Supabase 使用者 UUID，原有的密碼與帳務可繼續使用。
+
+1. 在 Supabase **SQL Editor → New query** 執行帳號設定 migration。既有專案只需執行此檔。 [管理員帳號 SQL](supabase/migrations/20261208000000_admin_logins.sql)
+2. 到 **Authentication → Users** 複製現有管理員的 **UID**。另開 **New query**，把 UUID 和範例帳號換成你的值，按 **Run**。如果帳號包含大寫字母，請先改成小寫再執行。
+
+   ```sql
+   insert into public.club_admin_logins (user_id, username)
+   values ('00000000-0000-0000-0000-000000000000', 'clubadmin')
+   on conflict (user_id) do update set username = excluded.username;
+   ```
+
+3. 在 Supabase 選 **Edge Functions → Deploy a new function → Via Editor**，函式名稱填 `admin-login`。用倉庫的 `index.ts` 完整內容取代範例再部署。到此函式的 **Details** 關閉 **Verify JWT with legacy secret**，讓尚未登入的人能送出帳號密碼。函式會向 Supabase Auth 驗證密碼。Supabase 專案金鑰由函式環境提供。 [函式原始碼](supabase/functions/admin-login/index.ts) · [Supabase 編輯器部署說明](https://supabase.com/docs/guides/functions/quickstart-dashboard)
+4. 確認帳號已綁定、函式已部署，再合併 PR。GitHub Pages 完成部署後，用第 2 步設定的帳號和原本的密碼登入。
+
 ## 用 iPhone 部署
 
 在 Safari 打開 GitHub 和 Supabase。若手機網頁省略管理選單，使用 Safari 網址列的頁面選單，選「要求桌面網站」。
@@ -60,6 +80,8 @@
    insert into public.club_admins (user_id)
    values ('00000000-0000-0000-0000-000000000000');
    ```
+
+   接著依上面的「既有專案切換成帳號登入」執行帳號設定 migration、綁定帳號及部署登入函式。
 
 3. **設定 GitHub 建置變數。** 在 Supabase 的 **Connect** 或 **Project Settings → API Keys** 複製專案 URL 與 `sb_publishable_` 開頭的 Publishable key。到 GitHub 倉庫 **Settings → Secrets and variables → Actions → Variables**，新增 `VITE_SUPABASE_URL` 與 `VITE_SUPABASE_PUBLISHABLE_KEY`。公開金鑰由前端使用，RLS 依登入帳號決定權限。管理員密碼、`sb_secret_` 或 service role 金鑰留在受控環境。
 4. **啟用 Pages。** 到倉庫 **Settings → Pages**，在 **Build and deployment → Source** 選 **GitHub Actions**。保留現有倉庫可見性設定。若目前方案不供此倉庫使用 Pages，先與倉庫擁有者確認。
