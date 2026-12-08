@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { chromium, devices } from 'playwright-core'
 import { build } from 'vite'
 import { sample } from '../app/demo.js'
-import { exportWorkbook } from '../app/workbook.js'
+import { exportBackup } from '../app/backup.js'
 
 const directory = await mkdtemp(join(tmpdir(), 'badminton-browser-'))
 const demoDir = join(directory, 'demo')
@@ -82,11 +82,11 @@ try {
     extraGuests: 2, payments: [{ person: 'person-1', visits: 2 }]
   }
   await page.locator('#workbook').setInputFiles({
-    name: 'legacy.xlsx',
-    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    buffer: Buffer.from(await exportWorkbook(oldBook))
+    name: 'legacy.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(exportBackup(oldBook))
   })
-  await page.getByRole('heading', { name: '確認匯入 Excel' }).waitFor()
+  await page.getByRole('heading', { name: '確認匯入 JSON' }).waitFor()
   await page.getByRole('button', { name: '確認取代' }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '首頁', exact: true }).click()
