@@ -91,7 +91,7 @@ function dashboard() {
 function activities() {
   const records = sorted(snapshot.document.events).filter(event => (!filterMonth || event.day.startsWith(filterMonth)) && (!filterStatus || event.status === filterStatus))
   return title('活動紀錄', '登記出席、耗球及場地費，查詢歷史結算。', action(icon('plus') + '新增活動', 'event', '', 'primary')) +
-    '<div class="filters">' + input('月份', 'activityMonth', filterMonth, 'month', false) +
+    '<div class="filters activity-filters">' + input('月份', 'activityMonth', filterMonth, 'month', false) +
     select('狀態', 'activityStatus', { '': '全部狀態', ...stateNames }, filterStatus) + '</div><div class="card">' + activityRows(records) + '</div>'
 }
 function people() {
@@ -357,7 +357,7 @@ function editEvent(id) {
     return number(label + ' ・ 可用 ' + remaining + ' 顆', 'batch-' + batch.id, previous)
   }).join('')
   editor(record ? '編輯活動' : '新增活動', shortText('活動名稱', 'name', record?.name) +
-    '<div class="fields">' + input('活動日期', 'day', record?.day ?? today(), 'date') +
+    '<div class="fields activity-date-fields">' + input('活動日期', 'day', record?.day ?? today(), 'date') +
     select('活動狀態', 'status', activityOptions, record?.status ?? 'pending') + '</div>' +
     '<div data-active><div class="fields">' + number('場地費（元）', 'venue', record?.venue ?? 0) +
     select('場地費來源', 'source', paymentOptions(record?.source), record?.source ?? 'cash') + '</div>' +
