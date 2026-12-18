@@ -74,7 +74,8 @@ main > section:not(.hero) { margin-top: 24px }
 .pill.pending { color: #74501f; background: #fbefcf }
 .quick { display: flex; gap: 8px; flex-wrap: wrap }
 .filters { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 13px }
-.filters label { min-width: 130px }
+.filters:not(.activity-filters) label { min-width: 130px }
+.activity-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 360px }
 .empty, .backup, .auth section { padding: 20px }
 .empty { color: var(--muted) }
 .backup p, .auth p { line-height: 1.65; margin-bottom: 12px }
@@ -86,6 +87,21 @@ nav button { display: grid; place-items: center; align-content: center; gap: 3px
 nav button[aria-current] { background: #e9f1e5; color: #174737 }
 label { display: grid; gap: 5px; font-size: .86rem; font-weight: 700; min-width: 0 }
 input:not([type=checkbox]), select { width: 100%; min-height: 44px; font-size: 16px; padding: 8px 10px; background: #fffefa; color: #192d24; border: 1px solid #bbc9be; border-radius: 9px; min-width: 0 }
+.activity-filters > label, .activity-date-fields > label { grid-template-columns: minmax(0, 1fr) }
+.activity-filters :is(input, select), .activity-date-fields :is(input, select) {
+  display: block;
+  height: 44px;
+  max-width: 100%;
+  margin: 0;
+}
+.activity-filters input[type=month], .activity-date-fields input[type=date] {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.activity-filters input::-webkit-date-and-time-value, .activity-date-fields input::-webkit-date-and-time-value {
+  margin: 0;
+  text-align: start;
+}
 .file-button { display: inline-flex; flex-direction: row; position: relative }
 .file-button input { opacity: 0; position: absolute; inset: 0; cursor: pointer }
 dialog { color: inherit; width: min(560px, calc(100% - 22px)); max-height: min(90dvh, 820px); padding: 0; border: 1px solid var(--line); border-radius: 17px; background: var(--paper); box-shadow: 0 18px 60px #0b201644 }
@@ -124,6 +140,7 @@ legend { font-size: .88rem; font-weight: 800 }
 }
 @media (max-width: 350px) {
   .page-title { align-items: flex-start; flex-direction: column }
+  .activity-filters, .activity-date-fields { grid-template-columns: minmax(0, 1fr) }
   .row-end { flex-wrap: wrap; max-width: 95px }
   .list-row .row-icon { display: none }
 }
